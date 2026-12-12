@@ -142,7 +142,9 @@ def start_django(host="127.0.0.1", port=8000, with_setup=False):
     if with_setup:
         print("Running Django migrations and collecting static files...")
         try:
-            execute_from_command_line([MANAGE_PY, 'makemigrations'])
+            # Only apply the committed migrations. makemigrations here would
+            # write new migration files into the user's checkout whenever the
+            # installed Django version or a local edit changes model state.
             execute_from_command_line([MANAGE_PY, 'migrate'])
             execute_from_command_line([MANAGE_PY, 'collectstatic', '--noinput'])
         except Exception as setup_error:

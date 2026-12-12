@@ -7,8 +7,6 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y \
     build-essential \
     curl \
-    libmagic-dev \
-    libmagic1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements first for better caching
@@ -36,7 +34,7 @@ RUN python manage.py collectstatic --noinput || true && \
 USER raguser
 
 # Expose ports
-EXPOSE 8000 8001 8501
+EXPOSE 8000
 
 # Health check for Django
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \

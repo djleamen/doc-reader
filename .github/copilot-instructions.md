@@ -9,12 +9,12 @@ This is a Django-based RAG (Retrieval-Augmented Generation) Document Q&A system 
 ### Core Components
 - **Django Web Framework**: Main web application with REST API
 - **RAG Engine**: Core retrieval and generation logic using LangChain
-- **Vector Store**: FAISS/ChromaDB/Pinecone for document embeddings
+- **Vector Store**: FAISS (default) or ChromaDB for document embeddings
 - **Document Processor**: Multi-format document parsing (PDF, DOCX, TXT, MD)
 - **CLI Interface**: Command-line tools for batch operations
 
 ### Key Technologies
-- Django 5.2.4 with DRF (Django REST Framework)
+- Django 6.1 with DRF (Django REST Framework)
 - LangChain for RAG implementation
 - OpenAI API for embeddings and chat completion
 - FAISS for vector similarity search
@@ -180,7 +180,7 @@ vector_db_type = settings.vector_db_type
 Key environment variables:
 - `OPENAI_API_KEY`: Required for embeddings and chat completions
 - `DJANGO_SECRET_KEY`: Required for Django security
-- `VECTOR_DB_TYPE`: Choice of vector database (faiss, chroma, pinecone)
+- `VECTOR_DB_TYPE`: Choice of vector database (faiss, chroma)
 - `CHUNK_SIZE`: Text chunk size for document processing
 - `TOP_K_RESULTS`: Number of results to retrieve
 - `ENABLE_COHERENCE_VALIDATION`: Enable semantic coherence tracking

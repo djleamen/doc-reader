@@ -2,7 +2,7 @@
 Vector database management for document embeddings.
 
 Provides abstraction layer for multiple vector database backends including
-FAISS, ChromaDB, and Pinecone with local and OpenAI embedding support.
+FAISS and ChromaDB with local and OpenAI embedding support.
 
 Written by DJ Leamen (2025-2026)
 """

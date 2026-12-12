@@ -90,7 +90,6 @@ The repo also includes an experimental Azure-native path using:
 - Azure OpenAI
 - Azure AI Search
 - Azure Document Intelligence
-- optional Azure Key Vault / Storage integration
 
 This path is still experimental and should be treated as a separate integration track rather than the default setup.
 

@@ -256,8 +256,10 @@ class IndexView(LoginRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         context.update({
             'indexes': DocumentIndex.objects.all(),
-            'supported_formats': ['pdf', 'docx', 'txt', 'md'],
-            'max_file_size_mb': 100,
+            # Show the limits the upload endpoint actually enforces, so a
+            # changed SUPPORTED_FORMATS / MAX_DOCUMENT_SIZE_MB is reflected.
+            'supported_formats': rag_settings.supported_formats_list,
+            'max_file_size_mb': rag_settings.max_document_size_mb,
         })
         return context
 

@@ -145,7 +145,7 @@
                         Max file size: {{ max_file_size_mb }} MB
                     </p>
                     <input type="file" id="fileInput" multiple 
-                           accept=".pdf,.docx,.txt,.md"
+                           accept="{% for fmt in supported_formats %}.{{ fmt }}{% if not forloop.last %},{% endif %}{% endfor %}"
                            class="hidden"
                            aria-label="Select files to upload">
                 </div>

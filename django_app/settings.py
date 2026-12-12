@@ -164,8 +164,6 @@ CORS_ALLOW_ALL_ORIGINS = os.getenv('CORS_ALLOW_ALL_ORIGINS', 'False').lower() ==
 # RAG Engine settings (from existing .env)
 RAG_SETTINGS = {
     'OPENAI_API_KEY': os.getenv('OPENAI_API_KEY'),
-    'PINECONE_API_KEY': os.getenv('PINECONE_API_KEY'),
-    'PINECONE_ENVIRONMENT': os.getenv('PINECONE_ENVIRONMENT'),
     'EMBEDDING_MODEL': os.getenv('EMBEDDING_MODEL', 'text-embedding-ada-002'),
     'CHAT_MODEL': os.getenv('CHAT_MODEL', 'gpt-4o'),
     'MAX_TOKENS': int(os.getenv('MAX_TOKENS', '4000')),

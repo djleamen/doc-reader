@@ -1099,6 +1099,21 @@ class WebViewsTest(TestCase):
         self.assertContains(response, 'Ask Questions')
         self.assertContains(response, 'webtestuser')
 
+    def test_home_view_shows_configured_upload_limits(self):
+        '''
+        The upload form advertises the limits the upload API enforces.
+
+        Both come from SUPPORTED_FORMATS / MAX_DOCUMENT_SIZE_MB, so the page
+        must not show hardcoded values that disagree with the API.
+        '''
+        self.client.login(username='webtestuser', password='webtestpass123')
+        with patch('rag_app.views.rag_settings.max_document_size_mb', 7), \
+                patch('rag_app.views.rag_settings.supported_formats', 'pdf,txt'):
+            response = self.client.get('/')
+        self.assertContains(response, 'Max file size: 7 MB')
+        self.assertContains(response, 'accept=".pdf,.txt"')
+        self.assertNotContains(response, 'DOCX')
+
     def test_logout_ends_authenticated_session(self):
         self.client.login(username='webtestuser', password='webtestpass123')
         response = self.client.post('/logout/')

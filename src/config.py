@@ -31,8 +31,6 @@ class Settings:
         '''
         # API Keys
         self.openai_api_key = os.getenv("OPENAI_API_KEY", "")
-        self.pinecone_api_key = os.getenv("PINECONE_API_KEY")
-        self.pinecone_environment = os.getenv("PINECONE_ENVIRONMENT")
 
         # Embedding configuration
         self.use_local_embeddings = os.getenv("USE_LOCAL_EMBEDDINGS", "false").lower() == "true"
