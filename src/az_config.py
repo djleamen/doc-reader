@@ -1,6 +1,7 @@
 """
 Azure-specific configuration for experimental RAG pipeline.
-Uses Azure OpenAI, AI Search, Document Intelligence, and Key Vault.
+Uses Azure OpenAI, AI Search, and Document Intelligence. Key Vault and Storage
+settings are read but not yet used by the pipeline.
 
 Written by DJ Leamen (2025-2026)
 """
@@ -19,7 +20,7 @@ class AzureSettings:
     Experimental Azure RAG configuration with Managed Identity support.
     
     Manages authentication, service endpoints, and configuration settings for Azure services
-    including OpenAI, AI Search, Document Intelligence, and Key Vault.
+    including OpenAI, AI Search, and Document Intelligence.
     '''
 
     def __init__(self):
