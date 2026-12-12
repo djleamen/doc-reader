@@ -144,6 +144,11 @@ For local embeddings, enable:
 USE_LOCAL_EMBEDDINGS=true
 ```
 
+With `DEBUG=False`, the app runs in HTTPS-only mode (redirect to https, HSTS,
+secure cookies) unless `SECURE_SSL_REDIRECT=False`. `.env.example` sets it to
+`False` because the development server only speaks plain HTTP on
+`http://localhost`. Set it to `True` once the app is served over HTTPS.
+
 For the Azure pipeline, fill in the Azure-specific settings from .env.example.
 
 ### 5. Start the app
@@ -153,6 +158,11 @@ python main.py start
 Then open:
 ```
 http://localhost:8000
+```
+
+Or run it with Docker Compose, which reads the same `.env`:
+```bash
+docker compose up --build
 ```
 
 ## Usage

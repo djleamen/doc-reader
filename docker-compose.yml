@@ -3,17 +3,23 @@ services:
     build: .
     ports:
       - "8000:8000"
+    # All app settings (DJANGO_SECRET_KEY, OPENAI_API_KEY, chunking, ...) come
+    # from .env, created with `cp .env.example .env`. .env is excluded from the
+    # image by .dockerignore, so it never ends up baked into a build layer.
+    env_file: .env
     environment:
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - PINECONE_API_KEY=${PINECONE_API_KEY}
-      - PINECONE_ENVIRONMENT=${PINECONE_ENVIRONMENT}
-      - VECTOR_DB_TYPE=faiss
       - DJANGO_SETTINGS_MODULE=django_app.settings
       # Default to production-safe DEBUG=False; opt into debug locally with
       # `DEBUG=True docker compose up`. Hardcoding True here would leak stack
       # traces and disable settings.py's security hardening for every deploy.
       - DEBUG=${DEBUG:-False}
+      # The container runs Django's development server, which only speaks
+      # plain HTTP. Put it behind an HTTPS proxy and set this to True to deploy.
+      - SECURE_SSL_REDIRECT=${SECURE_SSL_REDIRECT:-False}
+      # Shared with rag-migrate so the server uses the migrated database.
+      - SQLITE_PATH=/app/data/db.sqlite3
     volumes:
+      - ./data:/app/data
       - ./documents:/app/documents
       - ./indexes:/app/indexes
       - ./logs:/app/logs
@@ -26,22 +32,15 @@ services:
       timeout: 10s
       retries: 3
     depends_on:
-      - rag-migrate
+      rag-migrate:
+        condition: service_completed_successfully
 
   rag-migrate:
     build: .
+    env_file: .env
     environment:
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
       - DJANGO_SETTINGS_MODULE=django_app.settings
+      - SQLITE_PATH=/app/data/db.sqlite3
     volumes:
-      - ./documents:/app/documents
-      - ./indexes:/app/indexes
-      - ./logs:/app/logs
+      - ./data:/app/data
     command: ["python", "manage.py", "migrate"]
-
-volumes:
-  documents:
-  indexes:
-  logs:
-  media:
-  staticfiles:
