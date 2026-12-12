@@ -10,7 +10,8 @@ Written by DJ Leamen (2025-2026)
 import os
 import json
 import re
-from typing import List, Optional, cast
+import threading
+from typing import Any, Dict, List, Optional, cast
 from pathlib import Path
 from abc import ABC, abstractmethod
 import numpy as np
@@ -19,7 +20,6 @@ from langchain_openai import OpenAIEmbeddings
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from sentence_transformers import SentenceTransformer
 from loguru import logger
 
 from src.config import settings
@@ -31,6 +31,35 @@ NOT_INITIALIZED = "Vector store not initialized. Add documents first."
 # match with ``$``) so a trailing newline can't slip through.
 INDEX_NAME_PATTERN = re.compile(r'[A-Za-z0-9_-]+')
 INDEX_NAME_RULE = 'Only letters, numbers, dashes and underscores are allowed.'
+
+# One SentenceTransformer per model name for the whole process. Loading a
+# model reads its weights from disk and takes about a second; every engine,
+# vector store and validator that asks for the same model can share one
+# instance, because encoding does not mutate it.
+_local_models: Dict[str, Any] = {}
+_local_models_lock = threading.Lock()
+
+
+def _load_local_model(model_name: str) -> Any:
+    '''
+    Return the shared SentenceTransformer for ``model_name``, loading it once.
+
+    sentence-transformers (and through it torch) is imported here rather than
+    at module import, so deployments that use OpenAI embeddings never pay for
+    importing torch.
+
+    :param model_name: Name of the sentence-transformers model to load
+    :return: Loaded SentenceTransformer instance
+    '''
+    with _local_models_lock:
+        model = _local_models.get(model_name)
+        if model is None:
+            from sentence_transformers import SentenceTransformer
+
+            model = SentenceTransformer(model_name)
+            _local_models[model_name] = model
+        return model
+
 
 class LocalEmbeddings(Embeddings):
     '''
@@ -46,7 +75,7 @@ class LocalEmbeddings(Embeddings):
         
         :param model_name: Name of the sentence-transformers model to use
         '''
-        self.model = SentenceTransformer(model_name)
+        self.model = _load_local_model(model_name)
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
         '''
