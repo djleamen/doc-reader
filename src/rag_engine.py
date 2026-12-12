@@ -71,15 +71,29 @@ class RAGEngine:
     generation with optional semantic coherence validation.
     '''
 
-    def __init__(self, index_name: str = "default", enable_coherence_validation: bool = True):
+    def __init__(
+        self,
+        index_name: str = "default",
+        enable_coherence_validation: bool = True,
+        document_index: Optional[DocumentIndex] = None,
+    ):
         '''
         Initialize RAG engine.
         
         :param index_name: Name of the document index to use
         :param enable_coherence_validation: Enable semantic coherence validation
+        :param document_index: Optional already-loaded index to share. Engines
+            built for the same index (e.g. one conversational engine per web
+            session) pass the shared index so they see documents added through
+            any engine, and so the vector store and embedding model are loaded
+            once per index instead of once per engine.
         '''
         self.index_name = index_name
-        self.document_index = DocumentIndex(index_name)
+        if document_index is not None and document_index.index_name != index_name:
+            raise ValueError(
+                f"document_index is for {document_index.index_name!r}, not {index_name!r}"
+            )
+        self.document_index = document_index or DocumentIndex(index_name)
         self.document_processor = DocumentProcessor()
 
         # Initialize semantic coherence validator
@@ -898,8 +912,13 @@ class ConversationalRAG(RAGEngine):
     context-aware responses.
     '''
 
-    def __init__(self, index_name: str = "default", enable_coherence_validation: bool = True):
-        super().__init__(index_name, enable_coherence_validation)
+    def __init__(
+        self,
+        index_name: str = "default",
+        enable_coherence_validation: bool = True,
+        document_index: Optional[DocumentIndex] = None,
+    ):
+        super().__init__(index_name, enable_coherence_validation, document_index)
         self.conversation_history: List[Dict[str, str]] = []
         self.max_history_length = 10
 

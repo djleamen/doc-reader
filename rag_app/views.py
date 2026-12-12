@@ -221,7 +221,15 @@ def get_conversational_rag(index_name: str = "default", session_key: Optional[st
     # Build outside the lock so a slow engine init doesn't serialise every
     # other cache access, then insert with a double-check in case a concurrent
     # request created the same (session, index) engine meanwhile.
-    engine = ConversationalRAG(index_name=index_name)
+    #
+    # Every session's engine shares the per-index engine's DocumentIndex. A
+    # private copy would be a snapshot of the index as it was when the session
+    # started, so documents uploaded afterwards (uploads go through
+    # get_rag_engine) would never be retrieved in conversational mode. Sharing
+    # also stops each session loading its own copy of the vector store and the
+    # local embedding model.
+    shared_index = get_rag_engine(index_name).document_index
+    engine = ConversationalRAG(index_name=index_name, document_index=shared_index)
     with _conversational_rags_lock:
         existing = _conversational_rags.get(cache_key)
         if existing is not None:

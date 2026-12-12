@@ -1226,18 +1226,46 @@ class ConversationalRAGCacheTest(TestCase):
 
         self.views = views
         self._real_engine = views.ConversationalRAG
+        self._real_base_engine = views.RAGEngine
 
-        class _StubEngine:
+        class _StubBaseEngine:
             def __init__(self, index_name="default"):
                 self.index_name = index_name
+                self.document_index = object()
 
+        class _StubEngine:
+            def __init__(self, index_name="default", document_index=None):
+                self.index_name = index_name
+                self.document_index = document_index
+
+        views.RAGEngine = _StubBaseEngine
         views.ConversationalRAG = _StubEngine
         views._conversational_rags.clear()
+        views._rag_engines.clear()
 
     def tearDown(self):
-        '''Restore the real engine and empty the cache after each test.'''
+        '''Restore the real engines and empty the caches after each test.'''
         self.views.ConversationalRAG = self._real_engine
+        self.views.RAGEngine = self._real_base_engine
         self.views._conversational_rags.clear()
+        self.views._rag_engines.clear()
+
+    def test_sessions_share_the_per_index_document_index(self):
+        '''
+        Conversational engines reuse the per-index engine's document index.
+
+        Uploads go through get_rag_engine(), so a conversational engine with
+        its own private index would never see documents added after the
+        session started. Sharing also avoids reloading the vector store and
+        embedding model for every session.
+        '''
+        shared = self.views.get_rag_engine('shared_index').document_index
+        engine_a = self.views.get_conversational_rag('shared_index', 'session-a')
+        engine_b = self.views.get_conversational_rag('shared_index', 'session-b')
+        self.assertIs(engine_a.document_index, shared)
+        self.assertIs(engine_b.document_index, shared)
+        other = self.views.get_conversational_rag('other_index', 'session-a')
+        self.assertIsNot(other.document_index, shared)
 
     def test_sessions_get_isolated_engines(self):
         '''
