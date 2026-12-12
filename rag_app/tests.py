@@ -1271,3 +1271,59 @@ class ConversationalRAGCacheTest(TestCase):
             (f'session-{cap + 4}', 'idx'),
             self.views._conversational_rags,
         )
+
+
+class LocalEmbeddingModelCacheTest(SimpleTestCase):
+    '''
+    Local embedding models are imported lazily and loaded once per process.
+    '''
+
+    def tearDown(self):
+        '''Drop any fake models cached by a test.'''
+        from src import vector_store
+        vector_store._local_models.clear()
+
+    def test_importing_vector_store_does_not_import_sentence_transformers(self):
+        '''
+        OpenAI-embedding deployments must not pay for importing torch.
+
+        Runs in a fresh interpreter because this test process may already have
+        imported sentence-transformers.
+        '''
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        code = (
+            "import sys; import src.vector_store; "
+            "sys.exit(1 if 'sentence_transformers' in sys.modules else 0)"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=Path(__file__).resolve().parent.parent,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_model_is_loaded_once_per_name(self):
+        '''Every LocalEmbeddings for the same model shares one loaded model.'''
+        import sys
+        from src.vector_store import LocalEmbeddings
+
+        loads = []
+
+        class _FakeSentenceTransformer:
+            def __init__(self, model_name):
+                loads.append(model_name)
+
+        fake_module = SimpleNamespace(SentenceTransformer=_FakeSentenceTransformer)
+        with patch.dict(sys.modules, {"sentence_transformers": fake_module}):
+            first = LocalEmbeddings("model-a")
+            second = LocalEmbeddings("model-a")
+            other = LocalEmbeddings("model-b")
+
+        self.assertIs(first.model, second.model)
+        self.assertIsNot(first.model, other.model)
+        self.assertEqual(loads, ["model-a", "model-b"])
