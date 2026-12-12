@@ -44,6 +44,7 @@ ENV/
 # Data and logs
 documents/
 indexes/
+data/
 logs/
 temp/
 backups/

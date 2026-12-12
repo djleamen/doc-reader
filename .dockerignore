@@ -1,0 +1,23 @@
+# Secrets and local state must not be copied into the image.
+.env
+.env.*
+!.env.example
+db.sqlite3
+data/
+documents/
+indexes/
+logs/
+media/
+staticfiles/
+temp/
+backups/
+
+# Tooling and caches
+.git/
+.github/
+.devcontainer/
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/

@@ -73,7 +73,8 @@ WSGI_APPLICATION = 'django_app.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        # SQLITE_PATH lets containers keep the database on a shared volume.
+        'NAME': os.getenv('SQLITE_PATH', str(BASE_DIR / 'db.sqlite3')),
     }
 }
 
@@ -198,9 +199,18 @@ SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
 
-# In production, set these to True (but not during testing)
-if not DEBUG and 'test' not in sys.argv:
+# HTTPS-only hardening. On by default whenever DEBUG is off (but not during
+# testing). Set SECURE_SSL_REDIRECT=False to serve plain http://localhost with
+# DEBUG off, e.g. `python main.py start` or Docker Compose on your machine:
+# Django's development server cannot speak HTTPS, so redirecting to it breaks
+# every page.
+_https_only_default = 'false' if DEBUG else 'true'
+_https_only = (os.getenv('SECURE_SSL_REDIRECT') or _https_only_default).lower() == 'true'
+if _https_only and 'test' not in sys.argv:
     SECURE_SSL_REDIRECT = True
+    # Health checks from load balancers and container runtimes usually use
+    # plain HTTP; a redirect would hide whether the app is actually up.
+    SECURE_REDIRECT_EXEMPT = [r'^api/health/$', r'^api/azure/health/$']
     SECURE_HSTS_SECONDS = 31536000  # 1 year
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
