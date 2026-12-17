@@ -1,0 +1,55 @@
+name: Docker image
+
+permissions:
+  contents: read
+
+# The unit tests run on the CI Python version; this job proves the image
+# itself builds (dependencies install on the image's Python, collectstatic
+# succeeds) and serves the app.
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "requirements.txt"
+      - "docker-compose.yml"
+      - "django_app/**"
+      - ".github/workflows/docker.yml"
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "requirements.txt"
+      - "docker-compose.yml"
+      - "django_app/**"
+      - ".github/workflows/docker.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Build image
+      run: docker build -t doc-reader:ci .
+
+    - name: Smoke test
+      run: |
+        docker run -d --name doc-reader -p 8000:8000 \
+          -e DJANGO_SECRET_KEY=ci-only-not-a-production-secret \
+          -e SECURE_SSL_REDIRECT=False \
+          doc-reader:ci
+        for i in $(seq 1 30); do
+          curl -sf http://localhost:8000/api/health/ && break
+          sleep 2
+        done
+        curl -sf http://localhost:8000/api/health/
+        # Collected static files are served by WhiteNoise with DEBUG off.
+        curl -sf -o /dev/null http://localhost:8000/static/admin/css/base.css
+
+    - name: Container logs
+      if: failure()
+      run: docker logs doc-reader || true

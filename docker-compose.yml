@@ -13,8 +13,8 @@ services:
       # `DEBUG=True docker compose up`. Hardcoding True here would leak stack
       # traces and disable settings.py's security hardening for every deploy.
       - DEBUG=${DEBUG:-False}
-      # The container runs Django's development server, which only speaks
-      # plain HTTP. Put it behind an HTTPS proxy and set this to True to deploy.
+      # The container serves plain HTTP (gunicorn). Put it behind an HTTPS
+      # proxy and set this to True to deploy.
       - SECURE_SSL_REDIRECT=${SECURE_SSL_REDIRECT:-False}
       # Shared with rag-migrate so the server uses the migrated database.
       - SQLITE_PATH=/app/data/db.sqlite3
@@ -24,8 +24,6 @@ services:
       - ./indexes:/app/indexes
       - ./logs:/app/logs
       - ./media:/app/media
-      - ./staticfiles:/app/staticfiles
-    command: ["python", "manage.py", "runserver", "0.0.0.0:8000"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/health/"]
       interval: 30s
