@@ -304,11 +304,13 @@ Answer:'''
 
     def _apply_coherence_fallbacks(self, question: str, answer: str, source_documents,
                                    confidence_scores, coherence_metrics, fallback_action,
-                                   original_k: int, include_scores: bool):
+                                   original_k: int, include_scores: bool,
+                                   retrieval_query: Optional[str] = None):
         '''
         Apply coherence fallback actions.
         
-        :param question: Query question text
+        :param question: Question text used to generate the answer
+        :param retrieval_query: Text to search and score with (defaults to question)
         :param answer: Generated answer
         :param source_documents: Retrieved source documents
         :param confidence_scores: Similarity scores
@@ -321,22 +323,24 @@ Answer:'''
         if not coherence_metrics.needs_fallback:
             return answer, source_documents, confidence_scores, coherence_metrics, fallback_action
 
+        retrieval_query = retrieval_query or question
+
         logger.info(
             f"Applying coherence fallbacks. Level: {coherence_metrics.coherence_level.value}")
 
         # 1. Boost k if needed
         boosted_docs, boosted_scores, _ = self._apply_coherence_boost(
-            question, fallback_action, original_k, include_scores)
+            retrieval_query, fallback_action, original_k, include_scores)
 
         if boosted_docs and len(boosted_docs) > len(source_documents):
-            boosted_context = self._prepare_context(boosted_docs, question)
+            boosted_context = self._prepare_context(boosted_docs, retrieval_query)
             answer = self._generate_answer(boosted_context, question)
             source_documents = boosted_docs
             confidence_scores = boosted_scores
             logger.info("Regenerated answer with boosted retrieval; rescoring semantic support")
             try:
                 coherence_metrics, fallback_action = self.coherence_validator.validate_coherence(
-                    query=question, retrieved_chunks=source_documents, generated_answer=answer,
+                    query=retrieval_query, retrieved_chunks=source_documents, generated_answer=answer,
                 )
             except (RuntimeError, ValueError, OSError):
                 logger.exception("Semantic support unavailable after regeneration")
@@ -346,11 +350,13 @@ Answer:'''
 
     def _validate_and_apply_coherence(self, question: str, source_documents, answer: str,
                                       confidence_scores, original_k: int, include_scores: bool,
-                                      enable_coherence_fallback: bool):
+                                      enable_coherence_fallback: bool,
+                                      retrieval_query: Optional[str] = None):
         '''
         Validate coherence and apply fallbacks if needed.
         
-        :param question: Query question text
+        :param question: Question text used to generate the answer
+        :param retrieval_query: Text to search and score with (defaults to question)
         :param source_documents: Retrieved source documents
         :param answer: Generated answer
         :param confidence_scores: Similarity scores
@@ -364,7 +370,7 @@ Answer:'''
 
         try:
             coherence_metrics, fallback_action = self.coherence_validator.validate_coherence(
-                query=question,
+                query=retrieval_query or question,
                 retrieved_chunks=source_documents,
                 generated_answer=answer
             )
@@ -376,6 +382,7 @@ Answer:'''
         return self._apply_coherence_fallbacks(
             question, answer, source_documents, confidence_scores,
             coherence_metrics, fallback_action, original_k, include_scores,
+            retrieval_query=retrieval_query,
         )
 
     def query(
@@ -384,26 +391,31 @@ Answer:'''
         k: Optional[int] = None,
         include_sources: bool = True,
         include_scores: bool = True,
-        enable_coherence_fallback: bool = True
+        enable_coherence_fallback: bool = True,
+        retrieval_query: Optional[str] = None,
     ) -> QueryResult:
         '''
         Query the RAG system with a question.
         
-        :param question: User's question text
+        :param question: Question text given to the model (may include conversation context)
         :param k: Number of documents to retrieve (None uses default)
         :param include_sources: Include source documents in result
         :param include_scores: Include similarity scores in result
         :param enable_coherence_fallback: Enable coherence validation fallbacks
+        :param retrieval_query: Text to search, rank and score with, when it should
+            differ from ``question`` (conversational mode keeps earlier turns out
+            of retrieval). Defaults to ``question``.
         :return: QueryResult with answer, sources, and metadata
         '''
         logger.info(f"Processing query: {question}")
+        search_query = retrieval_query or question
 
         k = k or settings.top_k_results
         original_k = k
 
         # Retrieve documents
         source_documents, confidence_scores = self._retrieve_documents(
-            question, k, include_scores)
+            search_query, k, include_scores)
 
         if not source_documents:
             logger.warning("No relevant chunks found for query")
@@ -416,19 +428,20 @@ Answer:'''
             )
 
         # Generate answer
-        context = self._prepare_context(source_documents, question)
+        context = self._prepare_context(source_documents, search_query)
         answer = self._generate_answer(context, question)
 
         # Validate coherence and apply fallbacks
         final_answer, source_documents, confidence_scores, coherence_metrics, fallback_action = \
             self._validate_and_apply_coherence(
                 question, source_documents, answer, confidence_scores,
-                original_k, include_scores, enable_coherence_fallback
+                original_k, include_scores, enable_coherence_fallback,
+                retrieval_query=search_query,
             )
 
         # Prepare metadata
-        final_context = self._prepare_context(source_documents, question)
-        phrase_candidates = self._extract_phrase_candidates(question)
+        final_context = self._prepare_context(source_documents, search_query)
+        phrase_candidates = self._extract_phrase_candidates(search_query)
 
         metadata = {
             "retrieval_count": len(source_documents),
@@ -447,7 +460,7 @@ Answer:'''
                 doc.metadata.get("source") or doc.metadata.get("filename", "unknown")
                 for doc in source_documents
             }),
-            "retrieval_strategy": "corpus_overview" if self._is_overview_question(question) else "focused",
+            "retrieval_strategy": "corpus_overview" if self._is_overview_question(search_query) else "focused",
             "score_kind": "retrieval_relevance",
             "exact_match_chunks": sum(
                 1 for doc in source_documents
@@ -930,14 +943,23 @@ class ConversationalRAG(RAGEngine):
         :param kwargs: Additional arguments passed to query method
         :return: QueryResult with conversation-aware answer
         '''
-        # Add conversation context to the question if history exists
+        # The model sees earlier turns so it can resolve follow-ups, but
+        # retrieval only searches for what this turn asks about: searching with
+        # the whole transcript (earlier questions and answers) pulled in chunks
+        # for previous topics and defeated exact-phrase matching.
         if self.conversation_history:
             context_question = self._add_conversation_context(question)
         else:
             context_question = question
 
         # Get the answer
-        result = self.query(context_question, **kwargs)
+        result = self.query(
+            context_question,
+            retrieval_query=self._retrieval_query(question),
+            **kwargs,
+        )
+        # Report the question the user asked, not the prompt with history.
+        result.query = question
 
         # Update conversation history
         self.conversation_history.append({
@@ -950,6 +972,28 @@ class ConversationalRAG(RAGEngine):
             self.conversation_history = self.conversation_history[-self.max_history_length:]
 
         return result
+
+    # Words that usually point back at the previous turn ("what are its
+    # eigenvalues?"). Such a question can't be searched on its own.
+    _FOLLOW_UP_REFERENCE = re.compile(
+        r"\b(?:it|its|this|that|these|those|they|them|their|he|him|his|she|her)\b",
+        re.IGNORECASE,
+    )
+
+    def _retrieval_query(self, question: str) -> str:
+        '''
+        Text to retrieve documents with for this turn.
+
+        The current question, plus the previous question when this one refers
+        back to it. Earlier answers are never included: they are model output,
+        not the user's topic.
+
+        :param question: Current question text
+        :return: Retrieval query text
+        '''
+        if self.conversation_history and self._FOLLOW_UP_REFERENCE.search(question):
+            return f"{self.conversation_history[-1]['question']} {question}"
+        return question
 
     def _add_conversation_context(self, question: str) -> str:
         '''
