@@ -952,6 +952,12 @@ class ConversationalRAG(RAGEngine):
         else:
             context_question = question
 
+        # A follow-up keeps the topic of the turn that started its thread, so
+        # a chain of follow-ups ("its eigenvalues?" then "how are they
+        # computed?") still searches for the original subject.
+        topic = (self.conversation_history[-1]["topic"]
+                 if self._is_follow_up(question) else question)
+
         # Get the answer
         result = self.query(
             context_question,
@@ -964,7 +970,8 @@ class ConversationalRAG(RAGEngine):
         # Update conversation history
         self.conversation_history.append({
             "question": question,
-            "answer": result.answer
+            "answer": result.answer,
+            "topic": topic,
         })
 
         # Trim history if too long
@@ -980,20 +987,41 @@ class ConversationalRAG(RAGEngine):
         re.IGNORECASE,
     )
 
+    def _is_follow_up(self, question: str) -> bool:
+        '''
+        Whether this question refers back to the previous turn.
+
+        Corpus-wide requests ("Summarize these documents") are never
+        follow-ups, even though "these" is a back-reference word: they need
+        the overview retrieval path, which only sees the question itself.
+
+        :param question: Current question text
+        :return: True if the question should be searched with earlier turns
+        '''
+        return (
+            bool(self.conversation_history)
+            and not self._is_overview_question(question)
+            and bool(self._FOLLOW_UP_REFERENCE.search(question))
+        )
+
     def _retrieval_query(self, question: str) -> str:
         '''
         Text to retrieve documents with for this turn.
 
-        The current question, plus the previous question when this one refers
-        back to it. Earlier answers are never included: they are model output,
-        not the user's topic.
+        The current question on its own, or for a follow-up: the question
+        that started the thread, the previous question, and this one. That
+        stays at most three questions however long the chain gets. Earlier
+        answers are never included: they are model output, not the user's
+        topic.
 
         :param question: Current question text
         :return: Retrieval query text
         '''
-        if self.conversation_history and self._FOLLOW_UP_REFERENCE.search(question):
-            return f"{self.conversation_history[-1]['question']} {question}"
-        return question
+        if not self._is_follow_up(question):
+            return question
+        previous = self.conversation_history[-1]
+        parts = [previous["topic"], previous["question"], question]
+        return " ".join(dict.fromkeys(parts))
 
     def _add_conversation_context(self, question: str) -> str:
         '''

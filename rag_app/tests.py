@@ -543,6 +543,33 @@ class ConversationalRetrievalTest(SimpleTestCase):
         self.assertEqual(self.retrieval_queries()[-1], "Summarize the documents")
         self.assertEqual(result.metadata["retrieval_strategy"], "corpus_overview")
 
+    def test_overview_requests_with_back_references_are_not_follow_ups(self) -> None:
+        self.engine.conversational_query("What is a Laplacian?")
+        result = self.engine.conversational_query("Summarize these documents")
+        self.assertEqual(self.retrieval_queries()[-1], "Summarize these documents")
+        self.assertEqual(result.metadata["retrieval_strategy"], "corpus_overview")
+
+    def test_chained_follow_ups_keep_the_original_topic(self) -> None:
+        self.engine.llm.invoke.side_effect = None
+        self.engine.llm.invoke.return_value = SimpleNamespace(content="An answer.")
+        for question in [
+            "What is a Laplacian?",
+            "What are its eigenvalues?",
+            "How are they computed?",
+            "Why does that matter?",
+            "How many exams are in the syllabus?",
+        ]:
+            self.engine.conversational_query(question)
+
+        self.assertEqual(self.retrieval_queries(), [
+            "What is a Laplacian?",
+            "What is a Laplacian? What are its eigenvalues?",
+            "What is a Laplacian? What are its eigenvalues? How are they computed?",
+            # Bounded: the thread's first question, the previous one, this one.
+            "What is a Laplacian? How are they computed? Why does that matter?",
+            "How many exams are in the syllabus?",
+        ])
+
 
 class DocumentIndexModelTest(TestCase):
     '''
