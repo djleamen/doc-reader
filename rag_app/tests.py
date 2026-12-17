@@ -461,6 +461,116 @@ class AnswerGenerationFailureTest(TestCase):
                 getter.assert_not_called()
 
 
+class ConversationalRetrievalTest(SimpleTestCase):
+    """Follow-up turns retrieve on the user's question, not the whole transcript."""
+
+    def setUp(self) -> None:
+        """Real query pipeline; retrieval and the LLM are mocked."""
+        self.engine = ConversationalRAG.__new__(ConversationalRAG)
+        self.engine.conversation_history = []
+        self.engine.max_history_length = 10
+        self.engine.enable_coherence_validation = True
+        self.engine.coherence_validator = Mock()
+        self.engine.coherence_validator.validate_coherence.return_value = (
+            SimpleNamespace(
+                needs_fallback=False, coherence_level=SimpleNamespace(value="high"),
+                coherence_delta=0.0, query_chunk_cosine=0.9, chunk_generation_cosine=0.9,
+                query_generation_cosine=0.9, answer_support_cosine=0.9,
+            ),
+            SimpleNamespace(flag_uncertainty=False),
+        )
+        self.engine.prompt_template = self.engine._create_prompt_template()
+        self.engine.llm = Mock()
+        self.engine.llm.invoke.side_effect = [
+            SimpleNamespace(content="A Laplacian is the divergence of the gradient."),
+            SimpleNamespace(content="Its eigenvalues are non-negative."),
+            SimpleNamespace(content="The syllabus lists three exams."),
+        ]
+        self.engine._retrieve_documents = Mock(return_value=(
+            [SourceDocument(page_content="The Laplacian sums second spatial derivatives.")],
+            [0.9],
+        ))
+
+    def retrieval_queries(self) -> list:
+        return [call.args[0] for call in self.engine._retrieve_documents.call_args_list]
+
+    def test_follow_ups_keep_history_out_of_retrieval(self) -> None:
+        first = self.engine.conversational_query("What is a Laplacian?")
+        second = self.engine.conversational_query("What are its eigenvalues?")
+        third = self.engine.conversational_query("How many exams are in the syllabus?")
+
+        self.assertEqual(self.retrieval_queries(), [
+            "What is a Laplacian?",
+            # "its" refers back, so the previous question is added; its answer is not.
+            "What is a Laplacian? What are its eigenvalues?",
+            # A new topic is searched on its own.
+            "How many exams are in the syllabus?",
+        ])
+        for query in self.retrieval_queries():
+            self.assertNotIn("Previous conversation context", query)
+            self.assertNotIn("divergence of the gradient", query)
+
+        # The model still sees the earlier turns.
+        second_prompt = self.engine.llm.invoke.call_args_list[1].args[0]
+        self.assertIn("Previous conversation context", second_prompt)
+        self.assertIn("divergence of the gradient", second_prompt)
+
+        # Results and history report what the user asked.
+        self.assertEqual(
+            [first.query, second.query, third.query],
+            ["What is a Laplacian?", "What are its eigenvalues?", "How many exams are in the syllabus?"],
+        )
+        self.assertEqual(
+            [turn["question"] for turn in self.engine.conversation_history],
+            ["What is a Laplacian?", "What are its eigenvalues?", "How many exams are in the syllabus?"],
+        )
+
+        # Semantic support is scored against the retrieval query too.
+        coherence_queries = [
+            call.kwargs["query"]
+            for call in self.engine.coherence_validator.validate_coherence.call_args_list
+        ]
+        self.assertEqual(coherence_queries, self.retrieval_queries())
+
+    def test_plain_query_still_retrieves_on_the_question(self) -> None:
+        result = RAGEngine.query(self.engine, "What is a Laplacian?")
+        self.assertEqual(self.retrieval_queries(), ["What is a Laplacian?"])
+        self.assertEqual(result.query, "What is a Laplacian?")
+
+    def test_overview_requests_are_recognized_after_earlier_turns(self) -> None:
+        self.engine.conversational_query("What is a Laplacian?")
+        result = self.engine.conversational_query("Summarize the documents")
+        self.assertEqual(self.retrieval_queries()[-1], "Summarize the documents")
+        self.assertEqual(result.metadata["retrieval_strategy"], "corpus_overview")
+
+    def test_overview_requests_with_back_references_are_not_follow_ups(self) -> None:
+        self.engine.conversational_query("What is a Laplacian?")
+        result = self.engine.conversational_query("Summarize these documents")
+        self.assertEqual(self.retrieval_queries()[-1], "Summarize these documents")
+        self.assertEqual(result.metadata["retrieval_strategy"], "corpus_overview")
+
+    def test_chained_follow_ups_keep_the_original_topic(self) -> None:
+        self.engine.llm.invoke.side_effect = None
+        self.engine.llm.invoke.return_value = SimpleNamespace(content="An answer.")
+        for question in [
+            "What is a Laplacian?",
+            "What are its eigenvalues?",
+            "How are they computed?",
+            "Why does that matter?",
+            "How many exams are in the syllabus?",
+        ]:
+            self.engine.conversational_query(question)
+
+        self.assertEqual(self.retrieval_queries(), [
+            "What is a Laplacian?",
+            "What is a Laplacian? What are its eigenvalues?",
+            "What is a Laplacian? What are its eigenvalues? How are they computed?",
+            # Bounded: the thread's first question, the previous one, this one.
+            "What is a Laplacian? How are they computed? Why does that matter?",
+            "How many exams are in the syllabus?",
+        ])
+
+
 class DocumentIndexModelTest(TestCase):
     '''
     Test the DocumentIndex model.
