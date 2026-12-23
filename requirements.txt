@@ -14,7 +14,7 @@ azure-identity>=1.27.1
 azure-core>=1.41.0
 
 # Document processing
-pypdf==7.4.1
+pypdf==7.4.2
 python-docx==1.2.0
 
 # Local embeddings (USE_LOCAL_EMBEDDINGS=true)
