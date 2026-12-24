@@ -48,7 +48,7 @@ class IndexTestMixin:
             patch.object(settings, "openai_api_key", "test"),
             patch.object(settings, "use_local_embeddings", False),
             patch.dict("os.environ", {"OPENAI_API_KEY": "test", "USE_LOCAL_EMBEDDINGS": "false"}),
-            patch("src.vector_store.OpenAIEmbeddings", lambda **_: self.embeddings),
+            patch("src.vector_store.OpenAIEmbeddings", return_value=self.embeddings),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)

@@ -82,12 +82,12 @@ Examples:
             print("First time setup required...")
             run_setup()
 
-        # Setup installs the dependencies into venv, so continue there if this
-        # interpreter does not have them.
-        if importlib.util.find_spec("django") is None and not os.getenv("RAG_IN_VENV"):
-            venv_python = Path("venv", "Scripts" if os.name == "nt" else "bin", "python")
-            sys.exit(subprocess.call(
-                [str(venv_python), *sys.argv], env={**os.environ, "RAG_IN_VENV": "1"}))
+        # Setup installs the dependencies into venv, not into this interpreter.
+        if importlib.util.find_spec("django") is None:
+            print("The dependencies are installed in venv. Start the app from there:")
+            print("  venv\\Scripts\\python main.py start" if os.name == "nt"
+                  else "  venv/bin/python main.py start")
+            sys.exit(1)
 
         # Start Django with setup
         start_django(args.host, args.port, with_setup=True)
