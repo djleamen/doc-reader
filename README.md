@@ -4,6 +4,15 @@ A Django-based RAG document Q&A system for large text corpora.
 
 This project lets you upload long documents, index them into chunks, retrieve relevant context with vector search, and generate answers grounded in those retrieved sections. It includes a web UI, REST API, CLI, and an experimental semantic coherence layer that checks whether retrieved context and generated answers stay meaningfully aligned.
 
+![A question answered from two uploaded files, with the source chunks listed below the answer](docs/answer.jpg)
+
+<details>
+<summary>Uploading documents</summary>
+
+![One file indexed after an upload, with the index statistics alongside](docs/upload.jpg)
+
+</details>
+
 ## What it does
 
 - Ingests PDF, DOCX, TXT, and Markdown documents
@@ -35,6 +44,7 @@ This repo was built around a practical long-document retrieval problem: asking u
 
 ### Retrieval
 - FAISS-based vector retrieval
+- Optional ChromaDB backend (`pip install chromadb`, then `VECTOR_DB_TYPE=chroma`)
 - Configurable top-k retrieval
 - Optional local embeddings via `sentence-transformers`
 - Optional OpenAI embeddings
@@ -111,6 +121,7 @@ cd doc-reader
 ```
 
 ### 2. Create a virtual environment
+Python 3.12 or later is required.
 ```bash
 python -m venv venv
 source venv/bin/activate
@@ -210,15 +221,28 @@ The default (`REQUIRE_API_AUTH=True`) is secure out of the box. For local
 development you can opt out by setting `REQUIRE_API_AUTH=False` in your `.env`
 file. **Never disable authentication in a production deployment.**
 
+From the command line, log in once and send the session cookie and CSRF token
+with each request:
+
 ```bash
-curl -X POST "http://localhost:8000/api/upload-documents/" \
+URL=http://localhost:8000
+csrf() { awk '$6 == "csrftoken" { print $7 }' cookies.txt; }
+
+curl -s -c cookies.txt "$URL/login/" -o /dev/null
+curl -s -b cookies.txt -c cookies.txt "$URL/login/" -o /dev/null \
+  -d "csrfmiddlewaretoken=$(csrf)" \
+  --data-urlencode "username=YOUR_USERNAME" --data-urlencode "password=YOUR_PASSWORD"
+
+curl -b cookies.txt -H "X-CSRFToken: $(csrf)" "$URL/api/upload-documents/" \
   -F "files=@document.pdf" \
   -F "index_name=default"
 
-curl -X POST "http://localhost:8000/api/query/" \
+curl -b cookies.txt -H "X-CSRFToken: $(csrf)" "$URL/api/query/" \
   -H "Content-Type: application/json" \
   -d '{"question": "What is the main topic?", "index_name": "default"}'
 ```
+
+`cookies.txt` gives access to your account, so delete it when you're done.
 
 ### CLI
 ```bash
@@ -243,6 +267,15 @@ COHERENCE_HIGH_THRESHOLD=0.8
 COHERENCE_LOW_THRESHOLD=0.4
 BOOST_K_MULTIPLIER=2.0
 ```
+
+## Tests
+
+```bash
+pytest tests
+python manage.py test
+```
+
+The tests need no API key, but `manage.py` needs `DJANGO_SECRET_KEY` to be set.
 
 ## Project status
 

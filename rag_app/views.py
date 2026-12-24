@@ -15,6 +15,7 @@ from typing import Optional
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db.models import Count, Sum
 from django.views.decorators.csrf import csrf_protect
 from django.views.generic import TemplateView
 from rest_framework import status
@@ -50,6 +51,7 @@ _MAX_CONVERSATIONAL_RAGS = 128
 logger = logging.getLogger(__name__)
 
 FILE_PROCESSING_ERROR_MESSAGE = 'An internal error occurred while processing this file.'
+NO_TEXT_ERROR_MESSAGE = 'No text could be read. The file may be empty, scanned or damaged.'
 
 
 def _answer_generation_error_response(error_code: str) -> Response:
@@ -169,9 +171,10 @@ def _coerce_bool(value, default=True):
 
 def _refresh_index_counts(index):
     """Keep persisted index counters aligned with processed documents."""
-    processed_documents = Document.objects.filter(index=index, processed=True)
-    index.document_count = processed_documents.count()
-    index.chunk_count = sum(doc.chunk_count or 0 for doc in processed_documents)
+    totals = Document.objects.filter(index=index, processed=True).aggregate(
+        documents=Count('id'), chunks=Sum('chunk_count'))
+    index.document_count = totals['documents']
+    index.chunk_count = totals['chunks'] or 0
     index.save(update_fields=['document_count', 'chunk_count', 'updated_at'])
 
 
@@ -268,6 +271,7 @@ class IndexView(LoginRequiredMixin, TemplateView):
             # changed SUPPORTED_FORMATS / MAX_DOCUMENT_SIZE_MB is reflected.
             'supported_formats': rag_settings.supported_formats_list,
             'max_file_size_mb': rag_settings.max_document_size_mb,
+            'default_k': min(max(rag_settings.top_k_results, 1), 20),
         })
         return context
 
@@ -366,12 +370,18 @@ class DocumentUploadView(APIView):
                         if rag_engine is None:
                             rag_engine = get_rag_engine(index_name)
                         chunks_added = rag_engine.add_documents([file_path])
-                        document.chunk_count = chunks_added or 0
+                        if not chunks_added:
+                            # The engine logs and skips files it can't read.
+                            document.processing_error = NO_TEXT_ERROR_MESSAGE
+                            document.save()
+                            errors.append(f"{file.name}: {NO_TEXT_ERROR_MESSAGE}")
+                            continue
+                        document.chunk_count = chunks_added
                         document.processed = True
                         document.save()
 
                         processed_files.append(file.name)
-                        total_chunks += (chunks_added or 0)
+                        total_chunks += chunks_added
 
                     # Document processing runs third-party code (langchain,
                     # the embeddings client, faiss), which raises its own

@@ -136,7 +136,6 @@ class RetrievalAndCoherenceTest(SimpleTestCase):
         """A reloaded FAISS index still provides the full overview candidate pool."""
         backend = FAISSVectorStore.__new__(FAISSVectorStore)
         backend.vector_store = SimpleNamespace(index=SimpleNamespace(ntotal=116))
-        backend.documents = []
         self.assertEqual(backend.document_count, 116)
 
     def test_cli_labels_similarity_as_diagnostic(self) -> None:

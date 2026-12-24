@@ -79,8 +79,8 @@
                     
                     <div class="mb-3">
                         <label for="maxResults" class="form-label text-white">Max Results</label>
-                        <input type="range" class="form-range" id="maxResults" min="1" max="20" value="5">
-                        <small class="text-white-50">Max chunks to retrieve: <span id="maxResultsValue">5</span></small>
+                        <input type="range" class="form-range" id="maxResults" min="1" max="20" value="{{ default_k }}">
+                        <small class="text-white-50">Max chunks to retrieve: <span id="maxResultsValue">{{ default_k }}</span></small>
                     </div>
                     
                     <div class="form-check mb-2">

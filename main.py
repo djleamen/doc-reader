@@ -6,6 +6,7 @@ Written by DJ Leamen (2025-2026)
 """
 
 import argparse
+import importlib.util
 import os
 import subprocess
 import sys
@@ -50,11 +51,18 @@ Examples:
     django_parser.add_argument("--port", type=int, default=8000, help="Port to bind to")
 
     # CLI command
-    cli_parser = subparsers.add_parser("cli", help="Use the CLI interface")
-    cli_parser.add_argument("cli_args", nargs="*", help="CLI arguments")
+    subparsers.add_parser("cli", help="Use the CLI interface")
 
     # Setup command (first time only)
     subparsers.add_parser("setup", help="First-time environment setup")
+
+    # Hand everything after "cli" to the CLI's own parser. Parsing it here would
+    # reject the CLI's options (--conversational, --index-name, ...).
+    if sys.argv[1:2] == ["cli"]:
+        from src.cli import main as cli_main
+        sys.argv = ["main.py cli"] + sys.argv[2:]
+        cli_main()
+        return
 
     args = parser.parse_args()
 
@@ -74,18 +82,19 @@ Examples:
             print("First time setup required...")
             run_setup()
 
+        # Setup installs the dependencies into venv, so continue there if this
+        # interpreter does not have them.
+        if importlib.util.find_spec("django") is None and not os.getenv("RAG_IN_VENV"):
+            venv_python = Path("venv", "Scripts" if os.name == "nt" else "bin", "python")
+            sys.exit(subprocess.call(
+                [str(venv_python), *sys.argv], env={**os.environ, "RAG_IN_VENV": "1"}))
+
         # Start Django with setup
         start_django(args.host, args.port, with_setup=True)
 
     elif args.command == "django":
         # Direct Django start (assumes setup is done)
         start_django(args.host, args.port, with_setup=False)
-
-    elif args.command == "cli":
-        from src.cli import main as cli_main
-        # Override sys.argv for CLI
-        sys.argv = ["cli"] + args.cli_args
-        cli_main()
 
     elif args.command == "setup":
         run_setup()

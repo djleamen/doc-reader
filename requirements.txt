@@ -21,7 +21,7 @@ python-docx==1.2.0
 sentence-transformers==6.3.0
 
 # Optional vector store: install chromadb and set VECTOR_DB_TYPE=chroma
-# chromadb==0.5.0
+# chromadb==1.5.9
 
 # Django web framework and API
 django>=6.1.4,<7.0
