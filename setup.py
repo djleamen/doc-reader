@@ -35,13 +35,13 @@ def run_command(command, description):
 
 def check_python_version():
     '''
-    Check if the Python version is 3.8 or higher.
+    Check if the Python version is 3.12 or higher, as NumPy requires.
     
     :return: True if version is valid, False otherwise
     '''
     version = sys.version_info
-    if version.major < 3 or (version.major == 3 and version.minor < 8):
-        print("Python 3.8 or higher is required")
+    if version < (3, 12):
+        print("Python 3.12 or higher is required")
         return False
     print(f"Python {version.major}.{version.minor}.{version.micro} detected")
     return True

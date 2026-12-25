@@ -7,11 +7,12 @@ FAISS and ChromaDB with local and OpenAI embedding support.
 Written by DJ Leamen (2025-2026)
 """
 
-import os
 import json
+import os
 import re
+import shutil
 import threading
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, List, Optional, Tuple, cast
 from pathlib import Path
 from abc import ABC, abstractmethod
 import numpy as np
@@ -23,6 +24,8 @@ from langchain_core.embeddings import Embeddings
 from loguru import logger
 
 from src.config import settings
+
+LOCAL_EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 NOT_INITIALIZED = "Vector store not initialized. Add documents first."
 
@@ -100,6 +103,24 @@ class LocalEmbeddings(Embeddings):
         return embedding[0].tolist()
 
 
+def create_embeddings() -> Tuple[Embeddings, str]:
+    '''
+    Create the configured embedding backend.
+    
+    :return: The embeddings and the name of their model
+    '''
+    if settings.use_local_embeddings or not settings.openai_api_key:
+        logger.info("Using local embeddings (sentence-transformers)")
+        return LocalEmbeddings(LOCAL_EMBEDDING_MODEL), LOCAL_EMBEDDING_MODEL
+
+    logger.info("Using OpenAI embeddings")
+    # OpenAIEmbeddings reads the OPENAI_API_KEY environment variable.
+    return OpenAIEmbeddings(
+        model=settings.embedding_model,
+        timeout=settings.request_timeout
+    ), settings.embedding_model
+
+
 class VectorStoreManager(ABC):
     '''
     Abstract base class for vector store implementations.
@@ -162,27 +183,16 @@ class FAISSVectorStore(VectorStoreManager):
     '''
 
     def __init__(self):
-        # Choose embeddings based on configuration
-        use_local = os.getenv("USE_LOCAL_EMBEDDINGS",
-                              "false").lower() == "true"
-
-        if use_local or not settings.openai_api_key:
-            logger.info("Using local embeddings (sentence-transformers)")
-            self.embeddings = LocalEmbeddings("all-MiniLM-L6-v2")
-        else:
-            logger.info("Using OpenAI embeddings")
-            # Note: OpenAIEmbeddings will use OPENAI_API_KEY environment variable
-            self.embeddings = OpenAIEmbeddings(
-                model=settings.embedding_model,
-                timeout=settings.request_timeout
-            )
-
+        self.embeddings, self.embedding_model = create_embeddings()
         self.vector_store: Optional[FAISS] = None
-        self.documents: List[Document] = []
+        # FAISS and its document mapping are updated separately, so an index
+        # shared between request threads must not be used while it changes.
+        # Embedding is slow and happens outside the lock.
+        self._lock = threading.Lock()
 
     @property
     def document_count(self) -> int:
-        """Read the count from FAISS rather than the ingestion-only cache."""
+        """Return the number of vectors in the FAISS index."""
         return int(self.vector_store.index.ntotal) if self.vector_store is not None else 0
 
     def add_documents(self, documents: List[Document]) -> None:
@@ -193,14 +203,18 @@ class FAISSVectorStore(VectorStoreManager):
         '''
         logger.info(f"Adding {len(documents)} documents to FAISS store")
 
-        if self.vector_store is None:
-            self.vector_store = FAISS.from_documents(
-                documents, self.embeddings)
-        else:
-            self.vector_store.add_documents(documents)
+        texts = [document.page_content for document in documents]
+        metadatas = [document.metadata for document in documents]
+        embedded = list(zip(texts, self.embeddings.embed_documents(texts)))
 
-        self.documents.extend(documents)
-        logger.info(f"Total documents in store: {len(self.documents)}")
+        with self._lock:
+            if self.vector_store is None:
+                self.vector_store = FAISS.from_embeddings(
+                    embedded, self.embeddings, metadatas)
+            else:
+                self.vector_store.add_embeddings(embedded, metadatas)
+
+        logger.info(f"Total chunks in store: {self.document_count}")
 
     def similarity_search(self, query: str, k: Optional[int] = None) -> List[Document]:
         '''
@@ -216,7 +230,9 @@ class FAISSVectorStore(VectorStoreManager):
                 NOT_INITIALIZED)
 
         k = k or settings.top_k_results
-        results = self.vector_store.similarity_search(query, k=k)
+        embedding = self.embeddings.embed_query(query)
+        with self._lock:
+            results = self.vector_store.similarity_search_by_vector(embedding, k=k)
 
         logger.info(f"Found {len(results)} similar documents for query")
         return results
@@ -235,7 +251,9 @@ class FAISSVectorStore(VectorStoreManager):
                 NOT_INITIALIZED)
 
         k = k or settings.top_k_results
-        results = self.vector_store.similarity_search_with_score(query, k=k)
+        embedding = self.embeddings.embed_query(query)
+        with self._lock:
+            results = self.vector_store.similarity_search_with_score_by_vector(embedding, k=k)
 
         logger.info(f"Found {len(results)} similar documents with scores")
         return results
@@ -255,19 +273,18 @@ class FAISSVectorStore(VectorStoreManager):
 
         # Save FAISS index
         faiss_path = path_obj / "faiss_index"
-        self.vector_store.save_local(str(faiss_path))
-
-        # Save document metadata
         metadata_path = path_obj / "metadata.json"
-        metadata = {
-            "total_documents": len(self.documents),
-            "embedding_model": settings.embedding_model,
-            "chunk_size": settings.chunk_size,
-            "chunk_overlap": settings.chunk_overlap
-        }
+        with self._lock:
+            self.vector_store.save_local(str(faiss_path))
 
-        with open(metadata_path, 'w', encoding='utf-8') as f:
-            json.dump(metadata, f, indent=2)
+            metadata = {
+                "total_chunks": self.document_count,
+                "embedding_model": self.embedding_model,
+                "chunk_size": settings.chunk_size,
+                "chunk_overlap": settings.chunk_overlap
+            }
+            with open(metadata_path, 'w', encoding='utf-8') as f:
+                json.dump(metadata, f, indent=2)
 
         logger.info(f"Vector store saved to {path_obj}")
 
@@ -290,15 +307,7 @@ class FAISSVectorStore(VectorStoreManager):
             allow_dangerous_deserialization=True
         )
 
-        # Load metadata if available
-        metadata_path = path_obj / "metadata.json"
-        if metadata_path.exists():
-            with open(metadata_path, 'r', encoding='utf-8') as f:
-                metadata = json.load(f)
-            logger.info(
-                f"Loaded vector store with {metadata.get('total_documents', 'unknown')} documents")
-
-        logger.info(f"Vector store loaded from {path_obj}")
+        logger.info(f"Loaded {self.document_count} chunks from {path_obj}")
 
 
 class ChromaVectorStore(VectorStoreManager):
@@ -309,28 +318,29 @@ class ChromaVectorStore(VectorStoreManager):
     built-in persistence support.
     '''
 
-    def __init__(self):
+    collection_name = "document_collection"
+
+    def __init__(self, path: str):
+        '''
+        Open the collection stored at ``path``, creating it if necessary.
+        
+        :param path: Directory for this index. Each index has its own, so that
+            they do not share documents.
+        '''
+        self.embeddings, self.embedding_model = create_embeddings()
+        self.path = path
+        self.vector_store = self._open()
+
+    def _open(self) -> Any:
+        """Open the Chroma collection."""
         try:
             from langchain_community.vectorstores import Chroma
 
-            # Choose embeddings based on configuration
-            use_local = os.getenv("USE_LOCAL_EMBEDDINGS",
-                                  "false").lower() == "true"
-
-            if use_local or not settings.openai_api_key:
-                logger.info("Using local embeddings (sentence-transformers)")
-                self.embeddings = LocalEmbeddings("all-MiniLM-L6-v2")
-            else:
-                logger.info("Using OpenAI embeddings")
-                # Note: OpenAIEmbeddings will use OPENAI_API_KEY environment variable
-                self.embeddings = OpenAIEmbeddings(
-                    model=settings.embedding_model,
-                    timeout=settings.request_timeout
-                )
-
-            self.vector_store: Optional[Chroma] = None
-            self.collection_name = "document_collection"
-
+            return Chroma(
+                collection_name=self.collection_name,
+                embedding_function=self.embeddings,
+                persist_directory=self.path,
+            )
         except ImportError as exc:
             raise ImportError(
                 "ChromaDB not installed. Install with: pip install chromadb") from exc
@@ -338,7 +348,7 @@ class ChromaVectorStore(VectorStoreManager):
     @property
     def document_count(self) -> int:
         """Return the persisted Chroma collection's chunk count."""
-        return self.vector_store._collection.count() if self.vector_store is not None else 0
+        return self.vector_store._collection.count()
 
     def add_documents(self, documents: List[Document]) -> None:
         '''
@@ -346,18 +356,12 @@ class ChromaVectorStore(VectorStoreManager):
         
         :param documents: List of documents to add to the collection
         '''
-        from langchain_community.vectorstores import Chroma
-
         logger.info(f"Adding {len(documents)} documents to Chroma store")
 
-        if self.vector_store is None:
-            self.vector_store = Chroma.from_documents(
-                documents,
-                self.embeddings,
-                collection_name=self.collection_name
-            )
-        else:
-            self.vector_store.add_documents(documents)
+        # Chroma rejects batches above a limit that depends on its SQLite build.
+        batch_size = self.vector_store._client.get_max_batch_size()
+        for start in range(0, len(documents), batch_size):
+            self.vector_store.add_documents(documents[start:start + batch_size])
 
         logger.info("Documents added to Chroma store")
 
@@ -382,26 +386,22 @@ class ChromaVectorStore(VectorStoreManager):
 
     def save(self, path: str) -> None:
         '''
-        Save Chroma collection.
+        Do nothing, because Chroma saves every change itself.
         
-        :param path: Path parameter (unused, Chroma auto-persists)
+        :param path: Unused
         '''
-        # Chroma automatically persists data
-        logger.info("Chroma vector store automatically persisted")
 
     def load(self, path: str) -> None:
         '''
-        Load Chroma collection.
+        Do nothing, because the collection is opened on creation.
         
-        :param path: Path parameter (unused, loads from default location)
+        :param path: Unused
         '''
-        from langchain_community.vectorstores import Chroma
 
-        self.vector_store = Chroma(
-            collection_name=self.collection_name,
-            embedding_function=self.embeddings
-        )
-        logger.info("Chroma vector store loaded")
+    def clear(self) -> None:
+        """Delete the collection's documents, keeping its open database files."""
+        self.vector_store.delete_collection()
+        self.vector_store = self._open()
 
 
 class VectorStoreFactory:
@@ -413,10 +413,11 @@ class VectorStoreFactory:
     '''
 
     @staticmethod
-    def create_vector_store(store_type: Optional[str] = None) -> VectorStoreManager:
+    def create_vector_store(path: str, store_type: Optional[str] = None) -> VectorStoreManager:
         '''
         Create a vector store instance based on configuration.
         
+        :param path: Directory where the index is stored
         :param store_type: Type of vector store ('faiss' or 'chroma', None uses config)
         :return: Initialized VectorStoreManager instance
         :raises ValueError: If unsupported store type specified
@@ -426,7 +427,7 @@ class VectorStoreFactory:
         if store_type.lower() == "faiss":
             return FAISSVectorStore()
         elif store_type.lower() == "chroma":
-            return ChromaVectorStore()
+            return ChromaVectorStore(path)
         else:
             raise ValueError(f"Unsupported vector store type: {store_type}")
 
@@ -450,7 +451,6 @@ class DocumentIndex:
             raise ValueError(f"Invalid index name: {index_name!r}. {INDEX_NAME_RULE}")
 
         self.index_name = index_name
-        self.vector_store = VectorStoreFactory.create_vector_store()
 
         # Construct and validate index path using canonical paths. The index
         # must live strictly inside the base directory: a name that resolves
@@ -465,8 +465,11 @@ class DocumentIndex:
 
         self.index_path = Path(candidate_path)
 
+        index_exists = self.index_path.exists()
+        self.vector_store = VectorStoreFactory.create_vector_store(str(self.index_path))
+
         # Try to load existing index
-        if self.index_path.exists():
+        if index_exists:
             try:
                 self.load_index()
             except Exception as e:
@@ -528,9 +531,13 @@ class DocumentIndex:
         
         Resets the vector store and removes all persisted data from disk.
         '''
-        import shutil
+        if isinstance(self.vector_store, ChromaVectorStore):
+            # Chroma keeps its database files open, so they can't be deleted.
+            self.vector_store.clear()
+            return
+
         # Reset the vector store
-        self.vector_store = VectorStoreFactory.create_vector_store()
+        self.vector_store = VectorStoreFactory.create_vector_store(str(self.index_path))
         # Delete the index directory if it exists
         if self.index_path.exists():
             try:

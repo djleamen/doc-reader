@@ -57,14 +57,18 @@ def add_documents_command(args):
 
     if not valid_files:
         logger.error("No valid files to process")
-        return
+        sys.exit(1)
 
     try:
-        rag_engine.add_documents(valid_files)
-        logger.success(f"Successfully added {len(valid_files)} documents to index")
+        chunks_added = rag_engine.add_documents(valid_files)
     except Exception as e:
         logger.error(f"Error adding documents: {e}")
         sys.exit(1)
+
+    if not chunks_added:
+        logger.error("No text could be read from the given files")
+        sys.exit(1)
+    logger.success(f"Added {chunks_added} chunks to index")
 
 
 def _print_support_diagnostics(result: QueryResult) -> None:
@@ -338,7 +342,7 @@ def main():
     # Query command
     query_parser = subparsers.add_parser("query", help="Query the document index")
     query_parser.add_argument("question", help="Question to ask")
-    query_parser.add_argument("--top-k", type=int, default=5, help="Number of top results to retrieve")
+    query_parser.add_argument("--top-k", type=int, default=settings.top_k_results, help="Number of top results to retrieve")
     query_parser.add_argument("--include-sources", dest="include_sources", action="store_true", default=True, help="Include source documents (default: on)")
     query_parser.add_argument("--no-include-sources", dest="include_sources", action="store_false", help="Omit source documents from the output")
     query_parser.add_argument("--include-scores", dest="include_scores", action="store_true", default=True, help="Include similarity scores (default: on)")
@@ -348,7 +352,7 @@ def main():
 
     # Interactive mode
     interactive_parser = subparsers.add_parser("interactive", help="Start interactive Q&A mode")
-    interactive_parser.add_argument("--top-k", type=int, default=5, help="Number of top results to retrieve")
+    interactive_parser.add_argument("--top-k", type=int, default=settings.top_k_results, help="Number of top results to retrieve")
     interactive_parser.add_argument("--conversational", action="store_true", help="Use conversational mode")
     interactive_parser.set_defaults(func=interactive_mode)
 

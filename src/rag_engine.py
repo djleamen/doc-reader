@@ -74,7 +74,7 @@ class RAGEngine:
     def __init__(
         self,
         index_name: str = "default",
-        enable_coherence_validation: bool = True,
+        enable_coherence_validation: Optional[bool] = None,
         document_index: Optional[DocumentIndex] = None,
     ):
         '''
@@ -82,6 +82,7 @@ class RAGEngine:
         
         :param index_name: Name of the document index to use
         :param enable_coherence_validation: Enable semantic coherence validation
+            (None uses the ENABLE_COHERENCE_VALIDATION setting)
         :param document_index: Optional already-loaded index to share. Engines
             built for the same index (e.g. one conversational engine per web
             session) pass the shared index so they see documents added through
@@ -97,6 +98,8 @@ class RAGEngine:
         self.document_processor = DocumentProcessor()
 
         # Initialize semantic coherence validator
+        if enable_coherence_validation is None:
+            enable_coherence_validation = settings.enable_coherence_validation
         self.enable_coherence_validation = enable_coherence_validation
         if enable_coherence_validation:
             # Reuse the vector store's embedding backend so coherence validation
@@ -215,6 +218,9 @@ Answer:'''
         :param include_scores: Whether to include similarity scores
         :return: Tuple of (source_documents, confidence_scores)
         '''
+        if self.document_index.vector_store.document_count == 0:
+            return [], []
+
         initial_k = min(k * 3, 20)
         overview = self._is_overview_question(question)
         if overview:
@@ -253,24 +259,34 @@ Answer:'''
             logger.info("Successfully generated answer")
             return answer.strip()
         except OpenAIError as error:
-            code = getattr(error, "code", None)
-            body = getattr(error, "body", None)
-            error_type = body.get("type") if isinstance(body, dict) else None
-            logger.error(
-                "OpenAI generation failed: type={}, status={}, code={}",
-                type(error).__name__, getattr(error, "status_code", None), code,
-            )
-            if code in {"insufficient_quota", "credit_balance_exhausted"} or error_type == "insufficient_quota":
-                public_code = "openai_quota_exceeded"
-            elif isinstance(error, AuthenticationError):
-                public_code = "openai_authentication_failed"
-            elif isinstance(error, APITimeoutError):
-                public_code = "openai_timeout"
-            elif isinstance(error, RateLimitError):
-                public_code = "openai_rate_limited"
-            else:
-                public_code = "openai_generation_failed"
-            raise AnswerGenerationError(ANSWER_GENERATION_MESSAGES[public_code], public_code) from error
+            raise self._openai_failure(error) from error
+
+    @staticmethod
+    def _openai_failure(error: OpenAIError) -> AnswerGenerationError:
+        '''
+        Convert an OpenAI error into one that is safe to show to users.
+        
+        :param error: Error raised by the OpenAI client
+        :return: Error with a public message and code
+        '''
+        code = getattr(error, "code", None)
+        body = getattr(error, "body", None)
+        error_type = body.get("type") if isinstance(body, dict) else None
+        logger.error(
+            "OpenAI request failed: type={}, status={}, code={}",
+            type(error).__name__, getattr(error, "status_code", None), code,
+        )
+        if code in {"insufficient_quota", "credit_balance_exhausted"} or error_type == "insufficient_quota":
+            public_code = "openai_quota_exceeded"
+        elif isinstance(error, AuthenticationError):
+            public_code = "openai_authentication_failed"
+        elif isinstance(error, APITimeoutError):
+            public_code = "openai_timeout"
+        elif isinstance(error, RateLimitError):
+            public_code = "openai_rate_limited"
+        else:
+            public_code = "openai_generation_failed"
+        return AnswerGenerationError(ANSWER_GENERATION_MESSAGES[public_code], public_code)
 
     def _apply_coherence_boost(self, question: str, fallback_action, original_k: int,
                                include_scores: bool):
@@ -414,8 +430,12 @@ Answer:'''
         original_k = k
 
         # Retrieve documents
-        source_documents, confidence_scores = self._retrieve_documents(
-            search_query, k, include_scores)
+        try:
+            source_documents, confidence_scores = self._retrieve_documents(
+                search_query, k, include_scores)
+        except OpenAIError as error:
+            # OpenAI embeddings are the first call to fail when credits run out.
+            raise self._openai_failure(error) from error
 
         if not source_documents:
             logger.warning("No relevant chunks found for query")
@@ -896,12 +916,11 @@ Answer:'''
 
         :return: Dictionary with index statistics including document count
         '''
-        # This would need to be implemented based on the vector store
-        # For now, return basic info
         return {
             "index_name": self.index_name,
             "vector_store_type": settings.vector_db_type,
-            "embedding_model": settings.embedding_model,
+            "embedding_model": self.document_index.vector_store.embedding_model,
+            "chunk_count": self.document_index.vector_store.document_count,
             "chunk_size": settings.chunk_size,
             "chunk_overlap": settings.chunk_overlap
         }
@@ -928,7 +947,7 @@ class ConversationalRAG(RAGEngine):
     def __init__(
         self,
         index_name: str = "default",
-        enable_coherence_validation: bool = True,
+        enable_coherence_validation: Optional[bool] = None,
         document_index: Optional[DocumentIndex] = None,
     ):
         super().__init__(index_name, enable_coherence_validation, document_index)
