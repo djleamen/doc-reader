@@ -1,5 +1,5 @@
 # Core dependencies for RAG system
-langchain==1.7.0
+langchain==1.7.1
 langchain-community==0.4.2
 langchain-openai==1.8.11
 langchain-text-splitters==1.2.0
