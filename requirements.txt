@@ -35,7 +35,7 @@ whitenoise==6.12.0
 numpy>=2.5.5,<2.6.0
 
 # Configuration and logging
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 pydantic>=2.14.4,<3.0
 loguru==0.8.0
 
