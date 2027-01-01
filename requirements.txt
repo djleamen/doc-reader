@@ -32,7 +32,7 @@ gunicorn==27.0.1
 whitenoise==6.12.0
 
 # Data handling
-numpy>=2.5.5,<2.6.0
+numpy>=2.6.0,<2.7.0
 
 # Configuration and logging
 python-dotenv==1.2.5
